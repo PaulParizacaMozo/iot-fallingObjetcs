@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dashboard de Telemetría</title>
+    <!-- Incluimos Chart.js desde un CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Incluimos Socket.IO -->
+    <script src="/socket.io/socket.io.js"></script>
+    <style>
+        body { font-family: system-ui, sans-serif; background: #f7f7f7; color: #333; margin: 0; padding: 20px; }
+        .container { max-width: 1200px; margin: auto; }
+        h1 { text-align: center; color: #2c3e50; }
+        .charts-grid { display: grid; grid-template-columns: 1fr; gap: 20px; }
+        @media (min-width: 900px) { .charts-grid { grid-template-columns: 1fr 1fr; } }
+        .chart-card { background: #fff; padding: 20px; border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.05); }
+        .full-width { grid-column: 1 / -1; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Dashboard de Telemetría en Tiempo Real</h1>
+        <div class="charts-grid">
+            <div class="chart-card">
+                <h3>Velocidad (km/h)</h3>
+                <canvas id="chartVelocidad"></canvas>
+            </div>
+            <div class="chart-card">
+                <h3>Aceleración (m/s²)</h3>
+                <canvas id="chartAceleracion"></canvas>
+            </div>
+            <div class="chart-card full-width">
+                <h3>Estado del Dispositivo</h3>
+                <canvas id="chartEstado"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const MAX_DATA_POINTS = 50; // Puntos a mostrar en los gráficos
+
+        // Función para formatear el timestamp a una hora legible
+        const formatTimestamp = (ts) => new Date(ts).toLocaleTimeString('es-ES');
+
+        // Función genérica para crear un gráfico
+        function createChart(canvasId, label, color) {
+            const ctx = document.getElementById(canvasId).getContext('2d');
+            return new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: [], // Timestamps
+                    datasets: [{
+                        label: label,
+                        data: [], // Valores
+                        borderColor: color,
+                        backgroundColor: `${color}33`, // Color con opacidad
+                        fill: true,
+                        tension: 0.3,
+                        pointRadius: 0
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    animation: false,
+                    scales: {
+                        x: { ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10 } },
+                        y: { beginAtZero: true }
+                    }
+                }
+            });
+        }
+
+        // Creamos nuestros tres gráficos
+        const chartVelocidad = createChart('chartVelocidad', 'Velocidad', '#3498db');
+        const chartAceleracion = createChart('chartAceleracion', 'Aceleración', '#e74c3c');
+        const chartEstado = createChart('chartEstado', 'Estado', '#2ecc71');
+
+        // Función para añadir un nuevo punto de datos a todos los gráficos
+        function addDataPoint(reading) {
+            const label = formatTimestamp(reading.timestamp);
+
+            // Función interna para actualizar un gráfico específico
+            const updateChart = (chart, value) => {
+                chart.data.labels.push(label);
+                chart.data.datasets[0].data.push(value);
+
+                // Mantenemos el número de puntos bajo control
+                if (chart.data.labels.length > MAX_DATA_POINTS) {
+                    chart.data.labels.shift();
+                    chart.data.datasets[0].data.shift();
+                }
+                chart.update('none'); // 'none' para evitar animaciones parpadeantes
+            };
+
+            updateChart(chartVelocidad, reading.velocidad);
+            updateChart(chartAceleracion, reading.aceleracion);
+            updateChart(chartEstado, reading.estado);
+        }
+
+        // --- Conexión y carga de datos ---
+
+        // 1. Cargar datos históricos al abrir la página
+        fetch('/api/history')
+            .then(response => response.json())
+            .then(history => {
+                console.log(`Cargadas ${history.length} lecturas históricas.`);
+                history.forEach(reading => addDataPoint(reading));
+            })
+            .catch(err => console.error('Error al cargar el historial:', err));
+
+        // 2. Conectarse con Socket.IO para recibir datos en tiempo real
+        const socket = io();
+        socket.on('connect', () => console.log('Conectado al servidor en tiempo real.'));
+        socket.on('disconnect', () => console.warn('Desconectado del servidor.'));
+
+        // 3. Escuchar el evento 'telemetry' con los nuevos datos
+        socket.on('telemetry', (reading) => {
+            console.log('Nuevo dato recibido:', reading);
+            addDataPoint(reading);
+        });
+    </script>
+</body>
+</html>
